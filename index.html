@@ -1,1 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>2 Cents Clothing — Store & Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    :root { --bg:#111; --card:#1b1b1f; --accent:#facc15; --text:#f4f4f5; --muted:#a1a1aa; }
+    body { margin:0; font-family:system-ui,sans-serif; background:var(--bg); color:var(--text); }
+    header { display:flex; justify-content:space-between; align-items:center; padding:14px 18px; background:#09090b; border-bottom:1px solid #27272a; position:sticky; top:0; }
+    .brand { display:flex; align-items:center; gap:10px; font-weight:800; }
+    .badge { background:var(--accent); color:#111; padding:4px 9px; border-radius:999px; font-size:12px; }
+    .wrap { max-width:1050px; margin:auto; padding:18px; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:14px; }
+    .card { background:var(--card); border:1px solid #27272a; border-radius:12px; padding:14px; }
+    button, input, select { padding:9px 11px; border-radius:8px; border:1px solid #3f3f46; background:#121215; color:#fff; }
+    button.primary { background:var(--accent); color:#111; font-weight:700; border:none; cursor:pointer; }
+    .row { display:flex; gap:8px; flex-wrap:wrap; margin:8px 0; }
+    table { width:100%; border-collapse:collapse; font-size:14px; }
+    th, td { border-bottom:1px solid #27272a; padding:8px; text-align:left; }
+    .hidden { display:none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="badge">2 CENTS</span> <span>Clothing</span></div>
+    <div class="row" style="margin:0">
+      <button onclick="showTab('shop')">Store</button>
+      <button onclick="showTab('admin')">Admin</button>
+    </div>
+  </header>
+
+  <div class="wrap">
+    <section id="tab-shop">
+      <div class="row">
+        <select id="mode" onchange="renderProducts()">
+          <option value="retail">Retail Mode</option>
+          <option value="wholesale">Wholesale Mode</option>
+        </select>
+        <span id="cart-info" class="badge">Cart: 0</span>
+      </div>
+      <div id="products" class="grid"></div>
+
+      <div class="card" style="margin-top:20px">
+        <h3>Quick Checkout</h3>
+        <div class="row">
+          <input id="c_name" placeholder="Customer Name" />
+          <input id="c_phone" placeholder="Phone (01XXXXXXXXX)" />
+          <select id="c_zone">
+            <option value="inside_dhaka" data-fee="70">Inside Dhaka (৳70)</option>
+            <option value="outside_dhaka" data-fee="120">Outside Dhaka (৳120)</option>
+          </select>
+          <select id="c_pay">
+            <option value="COD">Cash on Delivery</option>
+            <option value="bKash">bKash (Manual)</option>
+          </select>
+          <input id="c_trx" placeholder="bKash TrxID (if paid)" />
+        </div>
+        <input id="c_addr" placeholder="Full Delivery Address" style="width:100%;box-sizing:border-box" />
+        <div class="row" style="margin-top:10px">
+          <button class="primary" onclick="placeOrder()">Place Order</button>
+          <span id="order_msg"></span>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-admin" class="hidden">
+      <div class="card" id="login-box">
+        <h3>Admin Login</h3>
+        <div class="row">
+          <input id="email" placeholder="Admin Email" />
+          <input id="password" type="password" placeholder="Password" />
+          <button class="primary" onclick="login()">Login</button>
+        </div>
+      </div>
+
+      <div id="dash" class="hidden">
+        <div class="row">
+          <div class="card">Orders: <strong id="st_orders">0</strong></div>
+          <div class="card">Revenue: <strong id="st_rev">৳0</strong></div>
+          <button onclick="logout()">Logout</button>
+        </div>
+        <div class="card">
+          <h3>Orders</h3>
+          <div style="overflow:auto">
+            <table>
+              <thead><tr><th>Code</th><th>Customer</th><th>Type</th><th>Total</th><th>Payment</th><th>Status</th></tr></thead>
+              <tbody id="orders_body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const SUPABASE_URL = "YOUR_SUPABASE_URL";
+    const SUPABASE_ANON_KEY = "YOUR_SUPABASE_ANON_KEY";
+    const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    let products = [], cart = [];
+
+    function showTab(t) {
+      document.getElementById('tab-shop').classList.toggle('hidden', t !== 'shop');
+      document.getElementById('tab-admin').classList.toggle('hidden', t !== 'admin');
+      if (t === 'admin') loadOrders();
+    }
+
+    async function loadProducts() {
+      const { data } = await sb.from('products').select('*').eq('is_active', true);
+      products = data || [];
+      renderProducts();
+    }
+
+    function renderProducts() {
+      const mode = document.getElementById('mode').value;
+      const el = document.getElementById('products');
+      el.innerHTML = products.map(p => {
+        const price = mode === 'wholesale' && p.wholesale_price ? p.wholesale_price : p.retail_price;
+        const sizes = (p.sizes || ['M','L','XL']).map(s => `<option>${s}</option>`).join('');
+        return `
+          <div class="card">
+            <strong>${p.name}</strong>
+            <div style="color:#facc15;margin:6px 0">৳${price} <small style="color:#a1a1aa">(${mode})</small></div>
+            <div class="row">
+              <select id="sz_${p.id}">${sizes}</select>
+              <button class="primary" onclick="addCart('${p.id}', ${price})">Add</button>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    function addCart(id, price) {
+      const p = products.find(x => x.id === id);
+      const size = document.getElementById('sz_' + id).value;
+      cart.push({ product_id: id, product_name: p.name, size, qty: 1, unit_price: price });
+      document.getElementById('cart-info').textContent = `Cart: ${cart.length}`;
+    }
+
+    async function placeOrder() {
+      if (!cart.length) return alert('Cart khali!');
+      const zoneEl = document.getElementById('c_zone');
+      const fee = Number(zoneEl.selectedOptions[0].dataset.fee);
+      const subtotal = cart.reduce((s, i) => s + i.unit_price * i.qty, 0);
+      const total = subtotal + fee;
+      const code = 'ZC-' + Math.floor(100000 + Math.random() * 900000);
+
+      const { data: order, error } = await sb.from('orders').insert({
+        order_code: code,
+        customer_name: c_name.value,
+        phone: c_phone.value,
+        address: c_addr.value,
+        order_type: mode.value,
+        delivery_zone: zoneEl.value,
+        delivery_charge: fee,
+        subtotal, total,
+        payment_method: c_pay.value,
+        trx_id: c_trx.value || null
+      }).select().single();
+
+      if (error) return alert(error.message);
+      await sb.from('order_items').insert(cart.map(i => ({ ...i, order_id: order.id })));
+      cart = [];
+      document.getElementById('cart-info').textContent = 'Cart: 0';
+      document.getElementById('order_msg').textContent = `Order confirmed: ${code}`;
+    }
+
+    async function login() {
+      const { error } = await sb.auth.signInWithPassword({ email: email.value, password: password.value });
+      if (error) return alert(error.message);
+      loadOrders();
+    }
+
+    async function logout() {
+      await sb.auth.signOut();
+      dash.classList.add('hidden');
+      login-box.classList.remove('hidden');
+    }
+
+    async function loadOrders() {
+      const { data: { session } } = await sb.auth.getSession();
+      if (!session) return;
+      document.getElementById('login-box').classList.add('hidden');
+      dash.classList.remove('hidden');
+
+      const { data } = await sb.from('orders').select('*').order('created_at', { ascending: false });
+      const rows = data || [];
+      st_orders.textContent = rows.length;
+      st_rev.textContent = '৳' + rows.reduce((s, r) => s + Number(r.total || 0), 0);
+
+      const statuses = ['Placed','On Hold','Confirmed','Shipped','Delivered','Cancelled'];
+      orders_body.innerHTML = rows.map(r => `
+        <tr>
+          <td>${r.order_code}</td>
+          <td>${r.customer_name}<br><small>${r.phone}</small></td>
+          <td>${r.order_type}</td>
+          <td>৳${r.total}</td>
+          <td>${r.payment_method} (${r.payment_status})</td>
+          <td>
+            <select onchange="updateStatus('${r.id}', this.value)">
+              ${statuses.map(s => `<option ${s===r.order_status?'selected':''}>${s}</option>`).join('')}
+            </select>
+          </td>
+        </tr>`).join('');
+    }
+
+    async function updateStatus(id, order_status) {
+      await sb.from('orders').update({ order_status }).eq('id', id);
+    }
+
+    loadProducts();
+  </script>
+</body>
+</html>
 
