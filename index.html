@@ -178,8 +178,8 @@
 
 <script>
   // ====== CONFIG ======
-  const SUPABASE_URL = "YOUR_SUPABASE_URL";
-  const SUPABASE_ANON_KEY = "YOUR_SUPABASE_ANON_KEY";
+  const SUPABASE_URL = "https://gnskordxqtozzadudvfa.supabase.co";
+  const SUPABASE_ANON_KEY = "sb_publishable_2mgnuq9giDw-1JVg0pGMQA_vCKlOGZo";
   const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
   // ====== HELPERS ======
@@ -212,6 +212,170 @@
   function renderProducts() {
     const w = mode() === 'wholesale';
     $('mode-note').textContent = w ? 'Wholesale: per product minimum qty lagbe.' : '';
+    const list = products.filter(p => !w || p.wholesale_price != null);
+    if (!list.length) { $('products').innerHTML = `<div class="muted">${w ? 'Wholesale product nei.' : 'Ekhono product add hoyni.'}</div>`; return; }
+    $('products').innerHTML = list.map(p => {
+      const price = w ? p.wholesale_price : p.retail_price;
+      const min = w ? p.wholesale_min_qty : 1;
+      const sizes = (p.sizes || []).map(s => `<option>${esc(s)}</option>`).join('');
+      const img = p.image_url ? `<img class="pimg" loading="lazy" src="${esc(p.image_url)}" alt="${esc(p.name)}">` : `<div class="pimg noimg">No photo</div>`;
+      const out = p.stock < 1;
+      return `<div class="card">${img}
+        <strong>${esc(p.name)}</strong>
+        <div class="muted" style="font-size:13px">${esc(p.category)}${w ? ` · MOQ ${min}` : ''}</div>
+        <div class="price" style="margin:4px 0">${taka(price)}</div>
+        <div class="row">
+          <select id="sz_${p.id}">${sizes}</select>
+          <input id="qty_${p.id}" type="number" min="${min}" value="${min}" ${out ? 'disabled' : ''} />
+        </div>
+        <button class="primary" style="width:100%" ${out ? 'disabled' : ''} onclick="addCart('${p.id}')">${out ? 'Stock out' : 'Add to cart'}</button>
+      </div>`;
+    }).join('');
+  }
+
+  function unitPrice(p) { return mode() === 'wholesale' ? Number(p.wholesale_price) : Number(p.retail_price); }
+
+  function addCart(id) {
+    const p = products.find(x => x.id === id);
+    const size = $('sz_' + id).value;
+    const qty = parseInt($('qty_' + id).value, 10);
+    const min = mode() === 'wholesale' ? p.wholesale_min_qty : 1;
+    if (!qty || qty < 1) return alert('Qty thik din');
+    const inCart = cart.filter(i => i.product_id === id).reduce((s, i) => s + i.qty, 0);
+    if (inCart + qty > p.stock) return alert(`Stock-e matro ${p.stock} pcs ache`);
+    const line = cart.find(i => i.product_id === id && i.size === size);
+    if (line) line.qty += qty; else cart.push({ product_id: id, product_name: p.name, size, qty, unit_price: unitPrice(p) });
+    const total = inCart + qty;
+    renderCart();
+    if (total < min) $('order_msg').innerHTML = `<div class="msg err">${esc(p.name)}: minimum ${min} pcs lagbe.</div>`; else $('order_msg').innerHTML = '';
+  }
+
+  function removeLine(i) { cart.splice(i, 1); renderCart(); }
+
+  function fee() { return $('c_zone').value === 'inside_dhaka' ? 70 : 120; }
+
+  function renderCart() {
+    if (!cart.length) { $('cart-lines').innerHTML = '<span class="muted">Cart khali.</span>'; $('cart-sum').innerHTML = ''; return; }
+    $('cart-lines').innerHTML = cart.map((i, k) => `<div class="cartline"><span>${esc(i.product_name)} (${esc(i.size)}) × ${i.qty}</span><span>${taka(i.unit_price * i.qty)} <button class="small danger" onclick="removeLine(${k})">✕</button></span></div>`).join('');
+    const sub = cart.reduce((s, i) => s + i.unit_price * i.qty, 0);
+    $('cart-sum').innerHTML = `<div>Subtotal ${taka(sub)}</div><div>Delivery ${taka(fee())}</div><div class="price">Total ${taka(sub + fee())}</div>`;
+  }
+
+  function payChange() { $('c_trx').classList.toggle('hidden', $('c_pay').value === 'COD'); }
+
+  async function placeOrder() {
+    if (!cart.length) return note('order_msg', 'Cart khali!', false);
+    if (mode() === 'wholesale') {
+      for (const id of [...new Set(cart.map(i => i.product_id))]) {
+        const p = products.find(x => x.id === id);
+        const q = cart.filter(i => i.product_id === id).reduce((s, i) => s + i.qty, 0);
+        if (q < p.wholesale_min_qty) return note('order_msg', `${p.name}: minimum ${p.wholesale_min_qty} pcs lagbe.`, false);
+      }
+    }
+    const pay = $('c_pay').value, trx = $('c_trx').value.trim();
+    if (pay !== 'COD' && !trx) return note('order_msg', 'bKash/Nagad hole TrxID din.', false);
+    const btn = $('place-btn'); btn.disabled = true; btn.textContent = 'Placing...';
+    const { data, error } = await sb.rpc('place_order', {
+      p_name: $('c_name').value, p_phone: $('c_phone').value.trim(), p_address: $('c_addr').value,
+      p_type: mode(), p_zone: $('c_zone').value, p_pay: pay, p_trx: trx,
+      p_items: cart.map(i => ({ product_id: i.product_id, size: i.size, qty: i.qty }))
+    });
+    btn.disabled = false; btn.textContent = 'Place order';
+    if (error) return note('order_msg', error.message, false);
+    cart = []; renderCart(); loadProducts();
+    note('order_msg', `Order placed! Code: ${data}. Track tab-e code + phone diye status dekhte paren.`, true);
+  }
+
+  // ====== TRACK ======
+  async function trackOrder() {
+    const { data, error } = await sb.rpc('track_order', { p_code: $('t_code').value, p_phone: $('t_phone').value });
+    if (error) return note('track_out', error.message, false);
+    if (!data || !data.length) return note('track_out', 'Order pawa jayni. Code ar phone check korun.', false);
+    const o = data[0];
+    $('track_out').innerHTML = `<div class="msg ok">Status: <strong>${esc(o.order_status)}</strong> · Payment: ${esc(o.payment_status)} · Total ${taka(o.total)}${o.courier_tracking_id ? ` · Courier ID: ${esc(o.courier_tracking_id)}` : ''}</div>`;
+  }
+
+  // ====== ADMIN ======
+  async function initAdmin() {
+    const { data: { session } } = await sb.auth.getSession();
+    if (!session) { $('login-box').classList.remove('hidden'); $('dash').classList.add('hidden'); return; }
+    const { data: ok } = await sb.rpc('is_admin');
+    if (!ok) { await sb.auth.signOut(); return note('login_msg', 'Ei account admin na.', false); }
+    $('login-box').classList.add('hidden'); $('dash').classList.remove('hidden');
+    loadOrders(); loadAdminProducts();
+  }
+
+  async function login() {
+    const { error } = await sb.auth.signInWithPassword({ email: $('email').value.trim(), password: $('password').value });
+    if (error) return note('login_msg', error.message, false);
+    note('login_msg', '', true); initAdmin();
+  }
+
+  async function logout() {
+    await sb.auth.signOut();
+    $('dash').classList.add('hidden'); $('login-box').classList.remove('hidden');
+  }
+
+  function adminTab(t) {
+    ['orders', 'products'].forEach(x => {
+      $('a-' + x).classList.toggle('hidden', x !== t);
+      $('atab-' + x).classList.toggle('on', x === t);
+    });
+  }
+
+  const STATUSES = ['Placed', 'On Hold', 'Confirmed', 'Shipped', 'Delivered', 'Cancelled'];
+  const PAYS = ['Unpaid', 'Partial', 'Paid'];
+
+  async function loadOrders() {
+    const { data, error } = await sb.from('orders').select('*, order_items(*)').order('created_at', { ascending: false });
+    if (error) return alert(error.message);
+    orders = data || [];
+    $('st_orders').textContent = orders.length;
+    $('st_rev').textContent = taka(orders.filter(o => o.order_status !== 'Cancelled').reduce((s, o) => s + Number(o.total || 0), 0));
+    const opt = (list, cur) => list.map(s => `<option ${s === cur ? 'selected' : ''}>${s}</option>`).join('');
+    $('orders_body').innerHTML = orders.map(o => `<tr>
+      <td>${esc(o.order_code)}<br><small class="muted">${new Date(o.created_at).toLocaleDateString()}</small><br><span class="pill">${esc(o.order_type)}</span></td>
+      <td>${esc(o.customer_name)}<br><small>${esc(o.phone)}</small><br><small class="muted">${esc(o.address)}</small></td>
+      <td><small>${(o.order_items || []).map(i => `${esc(i.product_name)} (${esc(i.size)}) × ${i.qty}`).join('<br>')}</small></td>
+      <td>${taka(o.total)}</td>
+      <td>${esc(o.payment_method)}${o.trx_id ? `<br><small>${esc(o.trx_id)}</small>` : ''}<br>
+        <select onchange="updateOrder('${o.id}','payment_status',this.value)">${opt(PAYS, o.payment_status)}</select></td>
+      <td><select onchange="updateOrder('${o.id}','order_status',this.value)">${opt(STATUSES, o.order_status)}</select></td>
+      <td><input value="${esc(o.courier_tracking_id || '')}" placeholder="ID" onchange="updateOrder('${o.id}','courier_tracking_id',this.value.trim()||null)" /></td>
+    </tr>`).join('') || '<tr><td colspan="7" class="muted">Ekhono order nei.</td></tr>';
+  }
+
+  async function updateOrder(id, field, value) {
+    const { error } = await sb.from('orders').update({ [field]: value }).eq('id', id);
+    if (error) { alert(error.message); loadOrders(); }
+  }
+
+  function exportCSV() {
+    const rows = orders.filter(o => o.order_status === 'Confirmed');
+    if (!rows.length) return alert('Confirmed order nei.');
+    const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+    const csv = ['Invoice,Name,Address,Phone,Amount,Note', ...rows.map(o =>
+      [o.order_code, o.customer_name, o.address, o.phone, o.payment_status === 'Paid' ? 0 : o.total,
+       (o.order_items || []).map(i => `${i.product_name} ${i.size}x${i.qty}`).join('; ')].map(q).join(','))].join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = 'courier-orders.csv'; a.click();
+  }
+
+  // ====== ADMIN: PRODUCTS ======
+  async function loadAdminProducts() {
+    const { data, error } = await sb.from('products').select('*').order('created_at', { ascending: false });
+    if (error) return alert(error.message);
+    adminProducts = data || [];
+    $('p_body').innerHTML = adminProducts.map(p => `<tr>
+      <td>${p.image_url ? `<img src="${esc(p.image_url)}" alt="" style="width:44px;height:55px;object-fit:cover;border-radius:6px">` : ''}</td>
+      <td>${esc(p.name)}<br><small class="muted">${esc(p.category)} · ${esc((p.sizes || []).join(','))}</small> ${p.is_active ? '' : '<span class="pill off">Hidden</span>'}</td>
+      <td>${taka(p.retail_price)}</td>
+      <td>${p.wholesale_price != null ? `${taka(p.wholesale_price)}<br><small>MOQ ${p.wholesale_min_qty}</small>` : '—'}</td>
+      <td>${p.stock}</td>
+      <td class="row tight">
+        <button class="small" onclick="editProduct('${p.id}')">Edit</button>
+        <button class="small" onclick="toggleProduct('${p.id}e').textContent = w ? 'Wholesale: per product minimum qty lagbe.' : '';
     const list = products.filter(p => !w || p.wholesale_price != null);
     if (!list.length) { $('products').innerHTML = `<div class="muted">${w ? 'Wholesale product nei.' : 'Ekhono product add hoyni.'}</div>`; return; }
     $('products').innerHTML = list.map(p => {
