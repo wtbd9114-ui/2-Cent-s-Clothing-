@@ -28,3 +28,92 @@ if(tab==='settings'){el.innerHTML=`<p class="eyebrow">STORE SETTINGS</p><h1>Stor
 function editProduct(id){let p=products.find(x=>x.id===Number(id));if(!p)return;renderAdmin('products');let f=document.getElementById('addProductForm');f.elements.id.value=p.id;f.elements.name.value=p.name;f.elements.category.value=p.category;f.elements.price.value=p.price;f.elements.old.value=p.old||'';f.elements.image.value=p.image;f.elements.stock.value=p.stock??99;f.elements.size.value=(p.size||[]).join(',');f.elements.desc.value=p.desc||'';document.getElementById('productFormTitle').textContent='Edit product';document.getElementById('saveProductBtn').textContent='Update product ↗';document.getElementById('cancelEdit').style.display='inline-block';document.getElementById('imagePreview').innerHTML=`<img src="${p.image}" alt="Current product" style="width:110px;height:120px;object-fit:cover;border-radius:8px">`;}
 function deleteProduct(id){if(!confirm('Delete this product?'))return;products=products.filter(p=>p.id!==id);save();renderProducts();renderAdmin('products')}
 renderProducts();updateCart();
+
+
+// --- Supabase Authentication: customer accounts + protected admin entry ---
+const supabaseClient = window.supabase?.createClient(
+  window.SUPABASE_URL,
+  window.SUPABASE_PUBLISHABLE_KEY
+);
+let authMode = 'login';
+let currentAuthUser = null;
+function authToast(message){ if(typeof toast==='function') toast(message); else alert(message); }
+function openAuth(mode='login', adminIntent=false){
+  if(!supabaseClient){authToast('Supabase configuration could not load.');return;}
+  authMode=mode;
+  document.getElementById('authTitle').textContent = adminIntent ? 'Admin login' : (mode==='signup'?'Create customer account':'Customer login');
+  document.getElementById('authSwitch').style.display=adminIntent?'none':'';
+  document.getElementById('authLogout').style.display=currentAuthUser?'':'none';
+  document.getElementById('authSubmit').textContent=mode==='signup'?'Create account':'Login';
+  document.querySelector('#authForm [name="fullName"]').style.display=mode==='signup'?'':'none';
+  document.getElementById('authMessage').textContent=adminIntent
+    ? 'Sign in with the email and password of an admin account.'
+    : 'Sign in or create an account to manage your customer profile.';
+  document.getElementById('profileInfo').textContent=currentAuthUser
+    ? `Signed in: ${currentAuthUser.email}` : '';
+  openModal('authModal');
+}
+async function refreshAuth(){
+  if(!supabaseClient)return;
+  const {data:{session}}=await supabaseClient.auth.getSession();
+  currentAuthUser=session?.user||null;
+  const b=document.getElementById('accountOpen');
+  if(b)b.textContent=currentAuthUser?'My Account':'Account';
+}
+document.getElementById('accountOpen')?.addEventListener('click',async()=>{
+  await refreshAuth();openAuth('login',false);
+});
+document.getElementById('adminOpen')?.addEventListener('click',async()=>{
+  await refreshAuth();
+  if(!currentAuthUser){openAuth('login',true);return;}
+  if(currentAuthUser.app_metadata?.role!=='admin'){
+    openAuth('login',true);
+    document.getElementById('authMessage').textContent='This account is not an admin. Ask the store owner to grant admin access securely.';
+    return;
+  }
+  document.getElementById('adminPanel').classList.add('open');renderAdmin('overview');
+});
+document.getElementById('footerAdmin')?.addEventListener('click',async e=>{
+  e.preventDefault();document.getElementById('adminOpen').click();
+});
+document.getElementById('authSwitch')?.addEventListener('click',()=>{
+  authMode=authMode==='login'?'signup':'login';
+  document.getElementById('authTitle').textContent=authMode==='signup'?'Create customer account':'Customer login';
+  document.getElementById('authSubmit').textContent=authMode==='signup'?'Create account':'Login';
+  document.querySelector('#authForm [name="fullName"]').style.display=authMode==='signup'?'':'none';
+  document.getElementById('authSwitch').textContent=authMode==='signup'?'Already have an account? Login':'Need an account? Sign up';
+});
+document.getElementById('authForm')?.addEventListener('submit',async e=>{
+  e.preventDefault();
+  if(!supabaseClient){authToast('Supabase is not configured.');return;}
+  const f=new FormData(e.target),email=String(f.get('email')).trim(),password=String(f.get('password'));
+  const fullName=String(f.get('fullName')||'').trim();
+  const submit=document.getElementById('authSubmit');submit.disabled=true;
+  try{
+    if(authMode==='signup'){
+      const {data,error}=await supabaseClient.auth.signUp({email,password,options:{data:{full_name:fullName}}});
+      if(error)throw error;
+      if(data.session){currentAuthUser=data.user;authToast('Account created and signed in.');closeAll();}
+      else{document.getElementById('authMessage').textContent='Account created. Check your email to confirm, then log in.';}
+    }else{
+      const {data,error}=await supabaseClient.auth.signInWithPassword({email,password});
+      if(error)throw error;
+      currentAuthUser=data.user;
+      if(document.getElementById('adminTitle') && currentAuthUser.app_metadata?.role!=='admin'){
+        authToast('Login successful. This account is a customer account, not an admin.');
+      }else{authToast('Login successful.');closeAll();}
+    }
+    await refreshAuth();
+  }catch(err){document.getElementById('authMessage').textContent=err.message||'Authentication failed.';}
+  finally{submit.disabled=false;}
+});
+document.getElementById('authLogout')?.addEventListener('click',async()=>{
+  const {error}=await supabaseClient.auth.signOut();
+  if(error){authToast(error.message);return;}
+  currentAuthUser=null;await refreshAuth();closeAll();authToast('Logged out.');
+});
+supabaseClient?.auth.onAuthStateChange((_event,session)=>{
+  currentAuthUser=session?.user||null;
+  const b=document.getElementById('accountOpen');if(b)b.textContent=currentAuthUser?'My Account':'Account';
+});
+refreshAuth();

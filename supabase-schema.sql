@@ -152,6 +152,27 @@ values
  ('payment_methods', '{"cod":true,"bkash":false,"nagad":false,"bank":false}'::jsonb)
 on conflict (key) do nothing;
 
+
+-- Customer profile data. Each customer can read/update only their own profile.
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  full_name text not null default '',
+  phone text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table public.profiles enable row level security;
+drop policy if exists "Customers read own profile" on public.profiles;
+create policy "Customers read own profile" on public.profiles
+for select to authenticated using (id = auth.uid() or public.is_store_admin());
+drop policy if exists "Customers insert own profile" on public.profiles;
+create policy "Customers insert own profile" on public.profiles
+for insert to authenticated with check (id = auth.uid());
+drop policy if exists "Customers update own profile" on public.profiles;
+create policy "Customers update own profile" on public.profiles
+for update to authenticated using (id = auth.uid() or public.is_store_admin())
+with check (id = auth.uid() or public.is_store_admin());
+
 -- Important production hardening:
 -- For production checkout, replace direct client inserts with a server-side
 -- Edge Function that validates prices, stock, promo codes and totals, then

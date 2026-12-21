@@ -1,4 +1,3 @@
-// Public browser configuration. Publishable keys are designed for client use.
-// Keep RLS enabled. Never put a service_role or secret key in this file.
+// Supabase public browser configuration. Publishable key is safe for browser use with RLS.
 window.SUPABASE_URL = 'https://gnskordxqtozzadudvfa.supabase.co';
-window.SUPABASE_PUBLISHABLE_KEY = 'PASTE_YOUR_PUBLISHABLE_KEY_HERE';
+window.SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_2mgnuq9giDw-1JVg0pGMQA_vCKlOGZo';
